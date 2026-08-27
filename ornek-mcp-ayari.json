@@ -1,0 +1,25 @@
+{
+  "_aciklama": [
+    "Bu dosya bir ÖRNEKTİR. İçeriğini Claude Desktop'ın claude_desktop_config.json",
+    "dosyasına ya da Claude Code'un .mcp.json dosyasına kopyalayın.",
+    "Ayrıntılı anlatım için KURULUM.md dosyasına bakın.",
+    "",
+    "Değiştirmeniz gereken iki yer:",
+    "  1) command -> kurulum yaptığınız klasörün tam yolu",
+    "     Mac/Linux: /Users/adiniz/excelmcp/.venv/bin/python",
+    "     Windows:   C:\\\\Users\\\\Adiniz\\\\excelmcp\\\\.venv\\\\Scripts\\\\python.exe",
+    "  2) EXCEL_MCP_CIKTI_DIZINI -> raporların kaydedileceği klasör",
+    "     Bu satırı silerseniz raporlar ~/ExcelRaporlari klasörüne gider.",
+    "",
+    "Alt çizgiyle başlayan bu alan yok sayılır; isterseniz silebilirsiniz."
+  ],
+  "mcpServers": {
+    "excel": {
+      "command": "/Users/adiniz/excelmcp/.venv/bin/python",
+      "args": ["-m", "excel_mcp"],
+      "env": {
+        "EXCEL_MCP_CIKTI_DIZINI": "/Users/adiniz/Desktop/Raporlar"
+      }
+    }
+  }
+}
