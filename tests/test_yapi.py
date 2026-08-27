@@ -128,6 +128,80 @@ def test_sembolik_referans_bilinmeyen_anahtar_uyarir():
     assert deger == "@gelir_tablosu.olmayan_satir"
 
 
+def test_sembolik_referans_varsayilan_sutunu_kullanir():
+    """Şablon anlamlı bir sütun bildirmişse, son sütun değil o kullanılmalı.
+
+    Fatura/bordro/stok gibi tablolarda son sütun 'Durum'/'Sınıf' gibi anlamsız
+    bir alandır; oraya bağlanan bir KPI kartı sessizce boş kalır.
+    """
+    ozetler = {
+        "Stok": {
+            "tur": "stok",
+            "onemli_satirlar": {"toplam_stok_degeri": 10},
+            "deger_sutunlari": ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L"],
+            "varsayilan_sutun": "J",  # Stok Değeri
+        }
+    }
+    deger, hata = server._referans_coz(ozetler, "@stok.toplam_stok_degeri")
+    assert hata is None
+    assert deger == "='Stok'!J10", "Son sütun (Durum) değil, bildirilen sütun kullanılmalı"
+
+
+async def test_isletme_sablonlarinda_kpi_dolu_hucreye_baglanir():
+    """Fatura/bordro/stok/kredi kartları gerçekten değer içeren hücreyi göstermeli."""
+    from openpyxl import load_workbook
+
+    from excel_mcp.modeller import (
+        BordroGirdi,
+        KitapOlusturGirdi,
+        KrediGirdi,
+        OzetPanelGirdi,
+        StokGirdi,
+    )
+
+    kitap = (await cagir(server.excel_kitap_olustur, KitapOlusturGirdi, ad="kpi-sutun"))["kitap"]
+    await cagir(
+        server.excel_bordro_ekle,
+        BordroGirdi,
+        kitap=kitap,
+        personel=[{"ad": "Ali", "brut_ucret": 50_000}],
+    )
+    await cagir(
+        server.excel_stok_ekle,
+        StokGirdi,
+        kitap=kitap,
+        kalemler=[{"ad": "Ürün", "acilis": 10, "birim_maliyet": 100, "kritik_seviye": 5}],
+    )
+    await cagir(
+        server.excel_kredi_odeme_plani_ekle,
+        KrediGirdi,
+        kitap=kitap,
+        anapara=100_000,
+        yillik_faiz_orani=0.12,
+        vade_ay=6,
+    )
+    panel = await cagir(
+        server.excel_ozet_panel_ekle,
+        OzetPanelGirdi,
+        kitap=kitap,
+        gostergeler=[
+            {"baslik": "Bordro", "deger": "@bordro.toplam"},
+            {"baslik": "Stok", "deger": "@stok.toplam_stok_degeri"},
+            {"baslik": "Kredi", "deger": "@kredi.toplam_maliyet"},
+        ],
+    )
+    assert panel["uyarilar"] == []
+
+    wb = load_workbook(panel["dosya_yolu"])
+    ozet_ws = wb["Özet"]
+    for kart in panel["kartlar"]:
+        formul = ozet_ws[kart["hucre"]].value
+        assert isinstance(formul, str) and formul.startswith("='")
+        sayfa_adi, _, adres = formul.lstrip("=").rpartition("!")
+        hedef = wb[sayfa_adi.strip("'")][adres]
+        assert hedef.value is not None, f"'{kart['baslik']}' kartı boş hücreye bağlanmış: {formul}"
+
+
 def test_sembolik_referans_bilinmeyen_tablo_uyarir():
     _, hata = server._referans_coz(_sahte_ozetler(), "@bilanco.toplam_varliklar")
     assert hata is not None

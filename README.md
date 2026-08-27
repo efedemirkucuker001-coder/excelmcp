@@ -23,6 +23,12 @@ görselini doğrudan raporun kapağına gömer.
 | **Bilanço** | Dönen/duran varlıklar, kısa/uzun vadeli yükümlülükler, özkaynaklar; **Aktif = Pasif denklik kontrolü** (tutmazsa hücre kırmızı); cari oran, borç/özkaynak, özkaynak payı |
 | **Nakit Akış** | İşletme / yatırım / finansman bölümleri, zincirlenmiş dönem başı-sonu nakit, nakit köprüsü grafiği |
 | **Bütçe-Gerçekleşen** | Bütçe / Gerçekleşen / Fark / Fark % / Durum, sapmalar renk kodlu |
+| **Senaryo Analizi** | Kötümser/baz/iyimser projeksiyon; büyüme, marj ve gider artışı **değiştirilebilir varsayım hücrelerinde** — birini değiştirin, üç senaryo da güncellensin |
+| **Müşteri/Ürün Kârlılığı** | Ciroya göre sıralı ABC (Pareto) analizi, kümülatif pay, sınıf bazlı özet; düşük marjlı büyük müşteriler renkle ortaya çıkar |
+| **Fatura / Proforma** | Satıcı-alıcı künyesi, satır iskontosu, KDV oran dökümü (SUMIF), tevkifat |
+| **Maaş Bordrosu** | SGK/işsizlik/gelir/damga kesintileri, net ücret, işveren maliyeti |
+| **Stok / Envanter** | Kalan = açılış+giriş−çıkış, stok değeri, kritik seviye uyarısı (üç renkli) |
+| **Kredi Ödeme Planı** | PMT ile taksit/faiz/anapara dağılımı, KKDF+BSMV, değiştirilebilir faiz-vade hücreleri |
 | **Serbest Tablo** | Her tür veri için: sütun bazlı biçim, veri çubuğu, renk skalası, otomatik filtre, toplam satırı |
 
 ### Tasarım kararları
@@ -137,6 +143,12 @@ kullanılır. `gorselli_rapor` promptu bu akışın tamamını tarif eder.
 | `excel_bilanco_ekle` | Bilanço + denklik kontrolü + oranlar |
 | `excel_nakit_akis_ekle` | Nakit akış tablosu |
 | `excel_butce_karsilastirma_ekle` | Bütçe-gerçekleşen sapma analizi |
+| `excel_senaryo_ekle` | Kötümser/baz/iyimser projeksiyon (varsayım hücreli) |
+| `excel_musteri_karlilik_ekle` | Müşteri/ürün kârlılığı + ABC (Pareto) analizi |
+| `excel_fatura_ekle` | KDV'li fatura / proforma |
+| `excel_bordro_ekle` | Maaş bordrosu (planlama amaçlı) |
+| `excel_stok_ekle` | Stok/envanter, kritik seviye uyarısı |
+| `excel_kredi_odeme_plani_ekle` | Kredi ödeme planı (PMT) |
 | `excel_tablo_ekle` | Serbest profesyonel tablo |
 | `excel_ozet_panel_ekle` | KPI kartlarından özet panel |
 | `excel_grafik_ekle` | Var olan veriden grafik |
@@ -160,6 +172,31 @@ kullanılır. `gorselli_rapor` promptu bu akışın tamamını tarif eder.
 | Bilanço | Tüm tutarlar **pozitif**. |
 | Nakit akış | Değerler **işaretli**: nakit girişi +, çıkışı −. |
 | Bütçe | Tutarlar pozitif; yön `gider_mi` alanıyla belirtilir. |
+| Fatura | Fiyatlar **KDV hariç**; iskonto oran olarak (0.10 = %10). |
+| Oranlar | Her yerde ondalık: `0.20` = %20, `0.155` = %15,5. |
+
+## KPI kartlarında sembolik referans
+
+Özet panelde satır numarası tahmin etmeye gerek yok:
+
+```json
+{"baslik": "Net Kâr", "deger": "@gelir_tablosu.net_kar"}
+{"baslik": "Cari Oran", "deger": "@bilanco.cari_oran"}
+{"baslik": "İlk Yıl Cirosu", "deger": "@gelir_tablosu.net_satislar[0]"}
+```
+
+Sunucu bunları gerçek hücreye (`='Gelir Tablosu'!E43`) çevirir. Kullanılabilir
+anahtarlar her tablo aracının yanıtındaki `onemli_satirlar` sözlüğündedir.
+Çözülemeyen referanslar sessizce yutulmaz — yanıtın `uyarilar` alanında bildirilir.
+
+## Uyarı gerektiren iki şablon
+
+- **Bordro** bir *planlama* aracıdır, resmî bordro değildir: gelir vergisi düz
+  oranla hesaplanır (Türkiye'de kümülatif matraha göre artan oranlıdır), asgari
+  ücret istisnası ve SGK tavanı uygulanmaz. Kullanılan oranlar sayfanın altında
+  görünür hâlde listelenir; kesin hesap mali müşavire aittir.
+- **Fatura** bir ön fatura/taslak üretir; resmî e-fatura ve e-arşiv düzenlemesi
+  GİB entegratörü üzerinden yapılır.
 
 ---
 
