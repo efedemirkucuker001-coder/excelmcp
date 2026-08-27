@@ -367,6 +367,18 @@ class SayfaKurucu:
         self._zebra_sayaci = 0
         return satir
 
+    def serbest_blok(self, satir_sayisi: int = 1) -> int:
+        """Şablon dışı içerik için satır ayırır ve ilk satırın numarasını döner.
+
+        Fatura künyesi ya da senaryo varsayım kutusu gibi, satır/sütun kalıbına
+        uymayan bloklar için. Çağıran doğrudan `kurucu.ws` üzerine yazar;
+        kurucu yalnızca yer ayırıp imleci ilerletir.
+        """
+        ilk = self.satir
+        self.satir += satir_sayisi
+        self._zebra_sayaci = 0
+        return ilk
+
     def dipnot(self, metin: str) -> int:
         satir = self.satir
         h = self.ws.cell(row=satir, column=self.c_etiket)
@@ -412,6 +424,7 @@ class SayfaKurucu:
         filtre_son_satir: int | None = None,
         yatay_yazdir: bool | None = None,
         alt_bilgi: str | None = None,
+        varsayilan_sutun_indeksi: int | None = None,
     ) -> dict[str, Any]:
         """Dondurma, filtre ve baskı ayarlarını uygular; sayfa özetini döner.
 
@@ -419,6 +432,13 @@ class SayfaKurucu:
         satır kullanılır — ama TOPLAM satırı filtreye dahil edilmemelidir,
         yoksa kullanıcı filtreleyince toplam satırı da gizlenir/kayar. Toplam
         satırı olan tablolarda son VERİ satırını geçin.
+
+        `varsayilan_sutun_indeksi`: sembolik referans ('@tablo.satir') dönem
+        belirtmeden kullanıldığında hangi sütunun okunacağı. Çok dönemli mali
+        tablolarda son dönem doğrudur (varsayılan), ama sütunları dönem
+        olmayan tablolarda (fatura, bordro, stok...) son sütun genelde
+        "Durum"/"Sınıf" gibi anlamsız bir alandır — orada anlamlı sütunun
+        indeksini geçin, yoksa KPI kartı sessizce boş kalır.
         """
         ws = self.ws
         if dondur and self.baslik_satiri:
@@ -446,6 +466,13 @@ class SayfaKurucu:
             "son_deger_sutunu": self.harf(self.son_deger_sutunu),
             "deger_sutunlari": [self.harf(self.deger_sutunu(i)) for i in range(len(self.donemler))],
             "donemler": list(self.donemler),
+            "varsayilan_sutun": self.harf(
+                self.deger_sutunu(
+                    varsayilan_sutun_indeksi
+                    if varsayilan_sutun_indeksi is not None
+                    else max(len(self.donemler) - 1, 0)
+                )
+            ),
             "satir_haritasi": dict(self.harita),
         }
 
@@ -462,6 +489,14 @@ class SayfaKurucu:
         renk: str | None,
     ) -> None:
         h = self.ws.cell(row=satir, column=sutun)
+        if isinstance(deger, str) and deger.startswith("=") and "{s}" in deger:
+            # kalem() değerleri olduğu gibi yazar; sütun şablonunu yalnızca
+            # hesap() çözer. Yakalanmazsa hücreye '={s}12' gibi bozuk bir
+            # formül yazılır ve hata ancak Excel'de açılınca görülür.
+            raise ValueError(
+                "Formül şablonu '{s}' kalem() ile yazılamaz — hesap() kullanın "
+                f"ya da sütun harfini kendiniz yazın. Sorunlu değer: {deger!r}"
+            )
         if isinstance(deger, str) and deger.startswith("="):
             h.value = deger
         elif isinstance(deger, str) and deger.strip() == "":

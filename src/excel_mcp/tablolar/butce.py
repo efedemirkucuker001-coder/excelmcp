@@ -96,7 +96,10 @@ def olustur(
         "Fark = Gerçekleşen − Bütçe. Giderlerde bütçeyi aşmak kırmızı, gelirlerde hedefi aşmak yeşildir."
     )
 
-    ozet = k.bitir(alt_bilgi=f"{sirket or ''} — Bütçe/Gerçekleşen".strip(" —"))
+    ozet = k.bitir(
+        varsayilan_sutun_indeksi=SUTUNLAR.index("Gerçekleşen"),
+        alt_bilgi=f"{sirket or ''} — Bütçe/Gerçekleşen".strip(" —"),
+    )
 
     if girdi.grafik and tum_satirlar:
         araliklar = _grafik_blogu(ws, k, yazilan_kalemler, tum_satirlar)

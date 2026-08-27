@@ -25,8 +25,10 @@ from .depo import DEPO, Oturum, cikti_dizini
 from .metin import anahtarla
 from .modeller import (
     BilancoGirdi,
+    BordroGirdi,
     ButceGirdi,
     DosyaAcGirdi,
+    FaturaGirdi,
     FinansalRaporGirdi,
     GelirTablosuGirdi,
     GorselGirdi,
@@ -35,13 +37,31 @@ from .modeller import (
     KapakGirdi,
     KaydetGirdi,
     KitapOlusturGirdi,
+    KrediGirdi,
+    MusteriKarlilikGirdi,
     NakitAkisGirdi,
     OzetPanelGirdi,
     SayfaOkuGirdi,
+    SenaryoGirdi,
+    StokGirdi,
     TabloGirdi,
 )
 from .stil import dolgu
-from .tablolar import bilanco, butce, gelir_tablosu, kapak, nakit_akis, ozet_panel, veri_tablosu
+from .tablolar import (
+    bilanco,
+    bordro,
+    butce,
+    fatura,
+    gelir_tablosu,
+    kapak,
+    kredi,
+    musteri_karlilik,
+    nakit_akis,
+    ozet_panel,
+    senaryo,
+    stok,
+    veri_tablosu,
+)
 from .tema import tema_listesi
 
 SUNUCU_TALIMATLARI = """
@@ -49,12 +69,29 @@ Excel MCP: finansal bilgiyi profesyonel Excel raporuna çeviren sunucu.
 
 TİPİK AKIŞ
 1. excel_kitap_olustur ile bir çalışma kitabı aç (kimlik döner).
-2. Gerekli sayfaları ekle: excel_gelir_tablosu_ekle, excel_bilanco_ekle,
-   excel_nakit_akis_ekle, excel_butce_karsilastirma_ekle, excel_tablo_ekle.
+2. Gerekli sayfaları ekle (aşağıdaki listeden).
 3. İstersen excel_ozet_panel_ekle ile KPI paneli, excel_grafik_ekle ile grafik ekle.
 4. excel_kaydet ile bitir (her araç zaten otomatik kaydeder).
 
-Acelesi olan tek çağrı: excel_finansal_rapor — kapak + tablolar + panel hepsi bir arada.
+Acelesi olan tek çağrı: excel_finansal_rapor — kapak + mali tablolar + panel bir arada.
+
+HANGİ ARAÇ NE İÇİN
+- excel_gelir_tablosu_ekle .... ciro/maliyet/gider -> kâr-zarar
+- excel_bilanco_ekle .......... varlıklar ve kaynaklar, denklik kontrolü
+- excel_nakit_akis_ekle ....... para giriş-çıkışı, dönem sonu nakit
+- excel_butce_karsilastirma_ekle  bütçe ile gerçekleşen sapması
+- excel_senaryo_ekle .......... kötümser/baz/iyimser projeksiyon (varsayım hücreli)
+- excel_musteri_karlilik_ekle . müşteri/ürün bazlı kârlılık + ABC (Pareto)
+- excel_fatura_ekle ........... KDV'li fatura/proforma
+- excel_bordro_ekle ........... maaş bordrosu (planlama amaçlı — sınırlarını söyleyin)
+- excel_stok_ekle ............. envanter, kritik seviye uyarısı
+- excel_kredi_odeme_plani_ekle  taksit/faiz/anapara dağılımı (PMT)
+- excel_tablo_ekle ............ yukarıdakilere uymayan her şey
+
+KPI KARTLARI
+excel_ozet_panel_ekle'de satır numarası TAHMİN ETMEYİN. Sembolik referans
+kullanın: "@gelir_tablosu.net_kar", "@bilanco.cari_oran". Paneli, bağlanacağı
+tablolardan SONRA ekleyin.
 
 HIGGSFIELD İLE BİRLİKTE KULLANIM
 Bu sunucu Higgsfield MCP ile birlikte çalışacak şekilde tasarlandı:
@@ -198,7 +235,9 @@ def _referans_coz(
             )
         sutunlar = ozet.get("deger_sutunlari") or [ozet.get("son_deger_sutunu")]
         if indeks is None:
-            sutun = sutunlar[-1]
+            # Şablonun bildirdiği anlamlı sütun; bildirmemişse son sütun.
+            # (Fatura/bordro/stok gibi tablolarda son sütun "Durum" olabilir.)
+            sutun = ozet.get("varsayilan_sutun") or sutunlar[-1]
         elif 0 <= indeks < len(sutunlar):
             sutun = sutunlar[indeks]
         else:
@@ -669,6 +708,236 @@ async def excel_tablo_ekle(params: TabloGirdi) -> str:
           "toplam":true},{"ad":"Ciro","bicim":"para","toplam":true,"veri_cubugu":true}]
     """
     return _sayfa_ekle(params, veri_tablosu, "Tablo")
+
+
+@mcp.tool(
+    name="excel_fatura_ekle",
+    annotations=ToolAnnotations(
+        title="Fatura / Proforma Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_fatura_ekle(params: FaturaGirdi) -> str:
+    """KDV hesaplı fatura / proforma sayfası ekler.
+
+    Satıcı ve alıcı künyeleri yan yana yazılır, kalemlerin net tutarı, KDV'si
+    ve satır toplamı formülle hesaplanır. Birden fazla KDV oranı varsa altta
+    oran bazlı KDV dökümü tablosu (SUMIF ile) oluşur.
+
+    Fiyatlar KDV HARİÇ girilir. İskonto satır bazında oran olarak verilir
+    (0.10 = %10) ve KDV iskontodan sonraki net tutar üzerinden hesaplanır.
+
+    Bu bir ÖN FATURA/TASLAK üretir — resmî e-fatura/e-arşiv düzenlemesi GİB
+    entegratörü üzerinden yapılır. Teklif, proforma ve muhasebe öncesi kontrol
+    için tasarlanmıştır.
+
+    Args:
+        params (FaturaGirdi):
+            - kitap (str), fatura_no (str), tarih/vade_tarihi (str|None)
+            - satici / alici (FaturaTarafi): {"unvan", "adres", "vergi_dairesi",
+              "vergi_no", "telefon", "eposta", "iban"}
+            - kalemler (list[FaturaKalemi]): {"aciklama", "miktar", "birim",
+              "birim_fiyat", "kdv_orani" (0.20/0.10/0.01/0), "iskonto_orani"}
+            - tevkifat_orani (float): KDV tevkifatı; 0 ise satır yazılmaz.
+            - odeme_kosullari (str|None)
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "fatura_no": str,
+        "onemli_satirlar": {"ara_toplam": int, "toplam_kdv": int,
+        "genel_toplam": int, ...}, "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, fatura, "Fatura")
+
+
+@mcp.tool(
+    name="excel_bordro_ekle",
+    annotations=ToolAnnotations(
+        title="Maaş Bordrosu Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_bordro_ekle(params: BordroGirdi) -> str:
+    """Brütten nete kesintileri ve işveren maliyetini hesaplayan bordro ekler.
+
+    Sütunlar: Brüt | SGK İşçi | İşsizlik İşçi | Gelir Vergisi | Damga Vergisi |
+    Ek Kesinti | Kesinti Toplamı | NET ÜCRET | SGK İşveren | İşsizlik İşveren |
+    İşveren Maliyeti. Hepsi formüldür. Kullanılan oranlar sayfanın altında
+    görünür hâlde listelenir.
+
+    ÖNEMLİ — bu bir PLANLAMA/TAHMİN aracıdır, resmî bordro değildir:
+    - Gelir vergisi DÜZ ORANLA hesaplanır; Türkiye'de kümülatif matraha göre
+      artan oranlıdır. Üst dilime geçmiş personel için `gelir_vergisi_orani`
+      alanını personel bazında verin.
+    - Asgari ücret gelir/damga vergisi istisnası uygulanmaz.
+    - SGK matrah tavanı dikkate alınmaz.
+    Kullanıcıya bu sınırları söyleyin; kesin hesap mali müşavire aittir.
+
+    Args:
+        params (BordroGirdi):
+            - kitap (str), donem (str)
+            - personel (list[Personel]): {"ad", "gorev", "brut_ucret",
+              "gelir_vergisi_orani" (opsiyonel), "ek_kesinti"}
+            - sgk_isci_orani (0.14), issizlik_isci_orani (0.01),
+              sgk_isveren_orani (0.2075), issizlik_isveren_orani (0.02),
+              gelir_vergisi_orani (0.15), damga_vergisi_orani (0.00759)
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "personel_sayisi": int,
+        "onemli_satirlar": {"toplam": int, ...}, "sutunlar": {ad: harf},
+        "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, bordro, "Bordro")
+
+
+@mcp.tool(
+    name="excel_stok_ekle",
+    annotations=ToolAnnotations(
+        title="Stok / Envanter Tablosu Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_stok_ekle(params: StokGirdi) -> str:
+    """Kalan miktar, stok değeri ve sipariş uyarısı hesaplayan stok tablosu ekler.
+
+    Kalan = Açılış + Giriş − Çıkış (formül). Stok değeri = Kalan × Birim
+    maliyet. Durum sütunu üç seviyelidir ve renklenir: kritik seviyenin altı
+    "SİPARİŞ VER" (kırmızı), 1,5 katına kadar "Azalıyor" (sarı), üstü
+    "Yeterli" (yeşil).
+
+    Args:
+        params (StokGirdi):
+            - kitap (str), donem (str|None)
+            - kalemler (list[StokKalemi]): {"ad", "kod", "birim", "acilis",
+              "giris", "cikis", "birim_maliyet", "kritik_seviye"}
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "kalem_sayisi": int,
+        "onemli_satirlar": {"toplam_stok_degeri": int, ...}, "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, stok, "Stok")
+
+
+@mcp.tool(
+    name="excel_kredi_odeme_plani_ekle",
+    annotations=ToolAnnotations(
+        title="Kredi Ödeme Planı Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_kredi_odeme_plani_ekle(params: KrediGirdi) -> str:
+    """Ay ay taksit, faiz ve anapara dağılımını gösteren kredi ödeme planı ekler.
+
+    Taksit tutarı Excel'in PMT fonksiyonuyla, faiz kalan bakiye üzerinden
+    hesaplanır. Sayfanın üstündeki varsayım kutusunda anapara, faiz oranı ve
+    vade değiştirilebilir hücrelerdedir — kullanıcı oranı değiştirdiğinde tüm
+    plan yeniden hesaplanır, tabloyu yeniden üretmeye gerek kalmaz.
+
+    İki ödeme tipi: `esit_taksit` (anüite — her ay aynı tutar) ve
+    `esit_anapara` (anapara sabit, taksit azalır).
+
+    KKDF ve BSMV tüketici kredilerinde faiz üzerinden alınır (genelde 0.15 +
+    0.15); ticari kredide 0 bırakın. Bankanın resmî planıyla küçük farklar
+    olabilir (gün sayısı, masraf, sigorta) — kullanıcıya bunu belirtin.
+
+    Args:
+        params (KrediGirdi):
+            - kitap (str), anapara (float), yillik_faiz_orani (float, 0.45=%45)
+            - vade_ay (int), baslangic_tarihi (str|None, "GG.AA.YYYY")
+            - odeme_tipi ("esit_taksit"|"esit_anapara")
+            - kkdf_orani, bsmv_orani (float)
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "taksit_sayisi": int,
+        "onemli_satirlar": {"toplam_geri_odeme": int, "toplam_maliyet": int,
+        "varsayim_yillik_faiz": int, ...}, "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, kredi, "Kredi Ödeme Planı")
+
+
+@mcp.tool(
+    name="excel_musteri_karlilik_ekle",
+    annotations=ToolAnnotations(
+        title="Müşteri/Ürün Kârlılık ve ABC Analizi Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_musteri_karlilik_ekle(params: MusteriKarlilikGirdi) -> str:
+    """Ciroya göre sıralı, ABC (Pareto) sınıflandırmalı kârlılık analizi ekler.
+
+    Satırlar ciroya göre büyükten küçüğe dizilir; kümülatif ciro payı ve buna
+    göre A/B/C sınıfı formülle hesaplanır (varsayılan eşikler %80 ve %95).
+    Altta sınıf bazlı ciro/maliyet/kâr özeti (SUMIF) ve adet (COUNTIF) çıkar.
+
+    Brüt marj sütunu renk skalasıyla gösterilir — böylece "cirosu büyük ama
+    kazandırmayan" kayıtlar hemen görünür. `varlik_adi` ile satırların ne
+    olduğunu değiştirebilirsiniz: Müşteri, Ürün, Kanal, Bayi...
+
+    Args:
+        params (MusteriKarlilikGirdi):
+            - kitap (str), donem (str|None), varlik_adi (str)
+            - kalemler (list[MusteriKalemi]): {"ad", "ciro", "maliyet", "aciklama"}
+            - a_esigi (0.80), b_esigi (0.95)
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "kayit_sayisi": int,
+        "onemli_satirlar": {"toplam": int, "a_sinifi": int, "b_sinifi": int,
+        "c_sinifi": int, ...}, "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, musteri_karlilik, "Müşteri Kârlılığı")
+
+
+@mcp.tool(
+    name="excel_senaryo_ekle",
+    annotations=ToolAnnotations(
+        title="Çoklu Senaryo Projeksiyonu Ekle",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def excel_senaryo_ekle(params: SenaryoGirdi) -> str:
+    """Kötümser / baz / iyimser senaryoları karşılaştıran projeksiyon ekler.
+
+    Her senaryonun büyüme oranı, brüt marjı ve sabit gider artışı AYRI
+    VARSAYIM HÜCRELERİNDE durur; ciro, brüt kâr, sabit gider ve faaliyet kârı
+    bu hücrelere formülle bağlıdır. Kullanıcı "büyüme %8 olsaydı?" diye merak
+    ettiğinde tek hücreyi değiştirir, tüm projeksiyon ve grafik güncellenir.
+    Bu sayfanın asıl değeri budur — sabit rakam yazmayın, varsayım verin.
+
+    Altta senaryoların faaliyet kârını yan yana koyan karşılaştırma tablosu,
+    en iyi/en kötü farkı ve çizgi grafiği oluşur.
+
+    Args:
+        params (SenaryoGirdi):
+            - kitap (str), donemler (list[str], örn. ["2026","2027","2028"])
+            - senaryolar (list[Senaryo]): {"ad", "baslangic_cirosu",
+              "buyume_orani" (0.15=%15), "brut_marj" (0.40=%40),
+              "sabit_giderler", "sabit_gider_artisi"}
+              Kötümserden iyimsere doğru sıralayın; fark satırı sonuncu ile
+              ilkini karşılaştırır.
+
+    Returns:
+        str: JSON — {"basarili": true, "sayfa": str, "senaryolar":
+        {ad: {satır haritası}}, "onemli_satirlar": {"senaryo_farki": int, ...},
+        "dosya_yolu": str}
+    """
+    return _sayfa_ekle(params, senaryo, "Senaryo Analizi")
 
 
 @mcp.tool(

@@ -10,9 +10,7 @@ beklenen değerlerle karşılaştırıyoruz.
 
 from __future__ import annotations
 
-import re
 import tempfile
-import warnings
 from pathlib import Path
 
 import pytest
@@ -20,7 +18,6 @@ import pytest
 formulas = pytest.importorskip("formulas", reason="Hesaplama doğrulaması için 'formulas' gerekir.")
 
 from excel_mcp.depo import Depo  # noqa: E402
-from excel_mcp.metin import tr_kucult  # noqa: E402
 from excel_mcp.modeller import (  # noqa: E402
     BilancoGovde,
     ButceGovde,
@@ -28,47 +25,7 @@ from excel_mcp.modeller import (  # noqa: E402
     NakitAkisGovde,
 )
 from excel_mcp.tablolar import bilanco, butce, gelir_tablosu, nakit_akis  # noqa: E402
-
-HUCRE = re.compile(r"^[A-Z]+\d+$")
-
-
-def hesapla(yol: Path, sayfa: str) -> dict[str, object]:
-    """Dosyadaki formülleri hesaplar ve {hücre: değer} sözlüğü döner."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        model = formulas.ExcelModel().loads(str(yol)).finish()
-        sonuclar = model.calculate()
-
-    # Hesap motoru sayfa adını büyük harfe çevirir; Türkçe ı/i ayrımı yüzünden
-    # düz casefold yetmez (bkz. excel_mcp.metin).
-    hedef = tr_kucult(sayfa)
-    degerler: dict[str, object] = {}
-    for anahtar, hucre_degeri in sonuclar.items():
-        # Anahtar biçimi: "'[dosya.xlsx]SAYFA ADI'!C21"
-        if "]" not in anahtar or "!" not in anahtar:
-            continue
-        sayfa_kismi, _, hucre = anahtar.rpartition("!")
-        if not HUCRE.match(hucre):
-            continue
-        sayfa_adi = sayfa_kismi.split("]")[-1].rstrip("'")
-        if tr_kucult(sayfa_adi) != hedef:
-            continue
-        try:
-            degerler[hucre] = hucre_degeri.value[0, 0]
-        except (AttributeError, TypeError, IndexError):
-            degerler[hucre] = hucre_degeri
-    return degerler
-
-
-def sayi(degerler: dict[str, object], hucre: str) -> float:
-    """Hücre değerini sayıya çevirir; boş hücreyi 0 sayar."""
-    ham = degerler.get(hucre)
-    if ham is None or (isinstance(ham, str) and ham.strip() == ""):
-        return 0.0
-    if hasattr(ham, "tolist"):  # numpy skaler
-        ham = ham.tolist()
-    return float(ham)
-
+from tests.hesap_yardimci import hesapla, sayi  # noqa: E402
 
 @pytest.fixture(scope="module")
 def dizin():

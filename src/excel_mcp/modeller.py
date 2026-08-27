@@ -435,6 +435,196 @@ class FinansalRaporGirdi(Temel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
 
+# ------------------------------------------------------------------- fatura
+
+
+class FaturaTarafi(Temel):
+    """Faturadaki satıcı ya da alıcı bilgileri."""
+
+    unvan: str = Field(..., description="Şirket/kişi unvanı", min_length=1, max_length=140)
+    adres: str | None = Field(default=None, description="Açık adres", max_length=300)
+    vergi_dairesi: str | None = Field(default=None, max_length=80)
+    vergi_no: str | None = Field(default=None, description="VKN veya TCKN", max_length=20)
+    telefon: str | None = Field(default=None, max_length=40)
+    eposta: str | None = Field(default=None, max_length=120)
+    iban: str | None = Field(default=None, description="Yalnızca satıcı için anlamlı.", max_length=40)
+
+
+class FaturaKalemi(Temel):
+    aciklama: str = Field(..., description="Mal/hizmet açıklaması", min_length=1, max_length=200)
+    miktar: float = Field(default=1, description="Miktar", ge=0)
+    birim: str = Field(default="Adet", description="Adet, Saat, Kg, Ay, Paket...", max_length=20)
+    birim_fiyat: float = Field(..., description="KDV hariç birim fiyat", ge=0)
+    kdv_orani: float = Field(
+        default=0.20, description="KDV oranı: 0.20, 0.10, 0.01 ya da 0 (istisna).", ge=0, le=1
+    )
+    iskonto_orani: float = Field(default=0.0, description="Satır iskontosu (0.10 = %10).", ge=0, le=1)
+
+
+class FaturaGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Fatura", max_length=31)
+    fatura_no: str = Field(..., description="Fatura numarası", min_length=1, max_length=40)
+    tarih: str | None = Field(default=None, description="Düzenleme tarihi (GG.AA.YYYY). Boşsa bugün.", max_length=20)
+    vade_tarihi: str | None = Field(default=None, description="Son ödeme tarihi (GG.AA.YYYY)", max_length=20)
+    satici: FaturaTarafi = Field(..., description="Faturayı kesen taraf")
+    alici: FaturaTarafi = Field(..., description="Faturanın kesildiği taraf")
+    kalemler: list[FaturaKalemi] = Field(..., description="Fatura satırları", min_length=1, max_length=80)
+    odeme_kosullari: str | None = Field(default=None, description="Örn. '30 gün vadeli'", max_length=200)
+    para_birimi: str | None = Field(default=None)
+    tevkifat_orani: float = Field(
+        default=0.0,
+        description="KDV tevkifat oranı (0.20 = 2/10 tevkifat). 0 ise tevkifat satırı yazılmaz.",
+        ge=0,
+        le=1,
+    )
+
+
+# ------------------------------------------------------------------ bordro
+
+
+class Personel(Temel):
+    ad: str = Field(..., description="Personel adı soyadı", min_length=1, max_length=120)
+    gorev: str | None = Field(default=None, description="Görev/unvan", max_length=80)
+    brut_ucret: float = Field(..., description="Aylık brüt ücret", ge=0)
+    gelir_vergisi_orani: float | None = Field(
+        default=None,
+        description=(
+            "Bu personel için gelir vergisi oranı. Boşsa sayfa geneli oran kullanılır. "
+            "Kümülatif matrah üst dilime geçmişse burada belirtin."
+        ),
+        ge=0,
+        le=1,
+    )
+    ek_kesinti: float = Field(default=0.0, description="İcra, avans, BES gibi ek kesintiler", ge=0)
+
+
+class BordroGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Bordro", max_length=31)
+    donem: str = Field(default="Dönem", description="Bordro dönemi, örn. 'Ocak 2025'", max_length=60)
+    personel: list[Personel] = Field(..., description="Personel listesi", min_length=1, max_length=200)
+    sgk_isci_orani: float = Field(default=0.14, description="SGK işçi payı oranı", ge=0, le=1)
+    issizlik_isci_orani: float = Field(default=0.01, description="İşsizlik sigortası işçi payı", ge=0, le=1)
+    sgk_isveren_orani: float = Field(default=0.2075, description="SGK işveren payı oranı", ge=0, le=1)
+    issizlik_isveren_orani: float = Field(default=0.02, description="İşsizlik sigortası işveren payı", ge=0, le=1)
+    gelir_vergisi_orani: float = Field(
+        default=0.15, description="Varsayılan gelir vergisi oranı (ilk dilim).", ge=0, le=1
+    )
+    damga_vergisi_orani: float = Field(default=0.00759, description="Damga vergisi oranı", ge=0, le=1)
+    para_birimi: str | None = Field(default=None)
+
+
+# -------------------------------------------------------------------- stok
+
+
+class StokKalemi(Temel):
+    ad: str = Field(..., description="Ürün adı", min_length=1, max_length=140)
+    kod: str | None = Field(default=None, description="Stok/SKU kodu", max_length=40)
+    acilis: float = Field(default=0, description="Dönem başı miktar")
+    giris: float = Field(default=0, description="Dönem içi giriş miktarı")
+    cikis: float = Field(default=0, description="Dönem içi çıkış miktarı")
+    birim_maliyet: float = Field(default=0, description="Birim maliyet", ge=0)
+    kritik_seviye: float = Field(default=0, description="Bu miktarın altına düşünce sipariş uyarısı verilir", ge=0)
+    birim: str | None = Field(default=None, description="Adet, Kg, Litre...", max_length=20)
+
+
+class StokGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Stok", max_length=31)
+    donem: str | None = Field(default=None, description="Stok dönemi etiketi", max_length=60)
+    kalemler: list[StokKalemi] = Field(..., description="Stok kalemleri", min_length=1, max_length=500)
+    para_birimi: str | None = Field(default=None)
+
+
+# -------------------------------------------------------------------- kredi
+
+
+class KrediGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Kredi Ödeme Planı", max_length=31)
+    anapara: float = Field(..., description="Kredi tutarı", gt=0)
+    yillik_faiz_orani: float = Field(
+        ..., description="Yıllık faiz oranı (0.45 = %45). Aylık orana bölünerek kullanılır.", ge=0, le=5
+    )
+    vade_ay: int = Field(..., description="Vade (ay sayısı)", ge=1, le=480)
+    baslangic_tarihi: str | None = Field(
+        default=None, description="İlk taksit tarihi (GG.AA.YYYY). Boşsa bugünden başlar.", max_length=20
+    )
+    odeme_tipi: Literal["esit_taksit", "esit_anapara"] = Field(
+        default="esit_taksit",
+        description="esit_taksit: her ay aynı taksit (anüite). esit_anapara: anapara sabit, taksit azalır.",
+    )
+    kkdf_orani: float = Field(
+        default=0.0, description="KKDF oranı (tüketici kredilerinde 0.15). Faiz üzerinden alınır.", ge=0, le=1
+    )
+    bsmv_orani: float = Field(
+        default=0.0, description="BSMV oranı (tüketici kredilerinde 0.15). Faiz üzerinden alınır.", ge=0, le=1
+    )
+    para_birimi: str | None = Field(default=None)
+
+
+# ------------------------------------------------------- müşteri kârlılığı
+
+
+class MusteriKalemi(Temel):
+    ad: str = Field(..., description="Müşteri / ürün / kanal adı", min_length=1, max_length=140)
+    ciro: float = Field(..., description="Dönem cirosu")
+    maliyet: float = Field(default=0, description="Doğrudan maliyet (KDV hariç)")
+    aciklama: str | None = Field(default=None, max_length=300)
+
+
+class MusteriKarlilikGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Müşteri Kârlılığı", max_length=31)
+    donem: str | None = Field(default=None, description="Analiz dönemi", max_length=60)
+    kalemler: list[MusteriKalemi] = Field(
+        ..., description="Analiz edilecek müşteriler/ürünler", min_length=1, max_length=300
+    )
+    varlik_adi: str = Field(
+        default="Müşteri", description="Satırların ne olduğu: 'Müşteri', 'Ürün', 'Kanal'...", max_length=40
+    )
+    a_esigi: float = Field(default=0.80, description="Kümülatif ciro payı bu eşiğe kadar A sınıfı", gt=0, lt=1)
+    b_esigi: float = Field(default=0.95, description="Bu eşiğe kadar B sınıfı, sonrası C", gt=0, lt=1)
+    para_birimi: str | None = Field(default=None)
+
+    @field_validator("b_esigi")
+    @classmethod
+    def _esik_sirasi(cls, v: float, bilgi) -> float:
+        a = (bilgi.data or {}).get("a_esigi")
+        if a is not None and v <= a:
+            raise ValueError("b_esigi, a_esigi'nden büyük olmalı (örn. a=0.80, b=0.95).")
+        return v
+
+
+# ------------------------------------------------------------------ senaryo
+
+
+class Senaryo(Temel):
+    ad: str = Field(..., description="Senaryo adı: 'Kötümser', 'Baz', 'İyimser'", min_length=1, max_length=40)
+    baslangic_cirosu: float = Field(..., description="İlk dönemin cirosu", ge=0)
+    buyume_orani: float = Field(..., description="Dönemlik ciro büyümesi (0.15 = %15)", ge=-1, le=10)
+    brut_marj: float = Field(..., description="Brüt kâr marjı (0.40 = %40)", ge=-1, le=1)
+    sabit_giderler: float = Field(default=0, description="İlk dönemin sabit gider toplamı", ge=0)
+    sabit_gider_artisi: float = Field(
+        default=0.0, description="Sabit giderlerin dönemlik artışı (0.05 = %5)", ge=-1, le=10
+    )
+
+
+class SenaryoGovde(SayfaGovde):
+    sayfa_adi: str | None = Field(default="Senaryo Analizi", max_length=31)
+    donemler: list[str] = Field(
+        ..., description="Projeksiyon dönemleri, örn. ['2026','2027','2028']", min_length=1, max_length=15
+    )
+    senaryolar: list[Senaryo] = Field(
+        ..., description="Karşılaştırılacak senaryolar (genelde 3: kötümser/baz/iyimser)", min_length=1, max_length=5
+    )
+    para_birimi: str | None = Field(default=None)
+    grafik: bool = Field(default=True, description="Senaryo karşılaştırma grafiği eklensin mi")
+
+    @field_validator("donemler")
+    @classmethod
+    def _benzersiz_donem(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("Dönem başlıkları benzersiz olmalı.")
+        return v
+
+
 # -------------------------------------- tekil araç girdileri (kitap alanlı)
 #
 # Gövde sınıfları hangi kitaba yazılacağını bilmez; tekil araçlar `kitap`
@@ -468,5 +658,29 @@ class TabloGirdi(TabloGovde, KitapAlani):
 
 class OzetPanelGirdi(OzetPanelGovde, KitapAlani):
     """Var olan bir kitaba özet panel ekler."""
+
+
+class FaturaGirdi(FaturaGovde, KitapAlani):
+    """Var olan bir kitaba fatura sayfası ekler."""
+
+
+class BordroGirdi(BordroGovde, KitapAlani):
+    """Var olan bir kitaba maaş bordrosu ekler."""
+
+
+class StokGirdi(StokGovde, KitapAlani):
+    """Var olan bir kitaba stok/envanter tablosu ekler."""
+
+
+class KrediGirdi(KrediGovde, KitapAlani):
+    """Var olan bir kitaba kredi ödeme planı ekler."""
+
+
+class MusteriKarlilikGirdi(MusteriKarlilikGovde, KitapAlani):
+    """Var olan bir kitaba müşteri kârlılık/ABC analizi ekler."""
+
+
+class SenaryoGirdi(SenaryoGovde, KitapAlani):
+    """Var olan bir kitaba çoklu senaryo projeksiyonu ekler."""
 
 
